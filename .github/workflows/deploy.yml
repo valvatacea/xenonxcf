@@ -119,11 +119,14 @@ jobs:
           rm -f secrets.json
 
       - name: Register Telegram Webhook
-        if: env.CUSTOM_DOMAINS != '' && env.BOT_TOKEN != ''
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           WEBHOOK_SECRET: ${{ steps.wh.outputs.secret }}
         run: |
+          if [ -z "$CUSTOM_DOMAINS" ] || [ -z "$BOT_TOKEN" ]; then
+            echo "Skip setWebhook: CUSTOM_DOMAINS atau BOT_TOKEN kosong."
+            exit 1
+          fi
           FIRST_DOMAIN=$(echo "$CUSTOM_DOMAINS" | cut -d',' -f1 | xargs | sed 's|https\?://||' | sed 's|/.*||')
           WEBHOOK_URL="https://${FIRST_DOMAIN}/webhook"
           echo "Registering Telegram webhook: $WEBHOOK_URL"
