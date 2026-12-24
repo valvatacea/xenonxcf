@@ -30,35 +30,37 @@ jobs:
       - name: Ensure D1 database exists
         id: d1
         run: |
-          DB_ID=$(npx wrangler d1 list --json 2>/dev/null | node -e "
-            const fs = require('fs');
-            const raw = fs.readFileSync(0, 'utf8').trim();
-            const start = raw.indexOf('[');
-            const end = raw.lastIndexOf(']');
+          set -e
+          DB_ID=$(npx --yes wrangler d1 list --json 2>/dev/null | node -e '
+            const fs = require("fs");
+            const raw = fs.readFileSync(0, "utf8").trim();
+            const start = raw.indexOf("[");
+            const end = raw.lastIndexOf("]");
             if (start === -1 || end === -1 || end < start) process.exit(0);
             const list = JSON.parse(raw.slice(start, end + 1));
             const found = list.find(d => d.name === process.env.D1_DB_NAME);
             if (found && found.uuid) process.stdout.write(found.uuid);
-          ")
+          ')
           if [ -z "$DB_ID" ]; then
-            echo "Creating D1 database: $D1_DB_NAME"
-            npx wrangler d1 create "$D1_DB_NAME"
-            DB_ID=$(npx wrangler d1 list --json 2>/dev/null | node -e "
-              const fs = require('fs');
-              const raw = fs.readFileSync(0, 'utf8').trim();
-              const start = raw.indexOf('[');
-              const end = raw.lastIndexOf(']');
+            echo "Membuat D1 database: $D1_DB_NAME"
+            npx --yes wrangler d1 create "$D1_DB_NAME"
+            DB_ID=$(npx --yes wrangler d1 list --json 2>/dev/null | node -e '
+              const fs = require("fs");
+              const raw = fs.readFileSync(0, "utf8").trim();
+              const start = raw.indexOf("[");
+              const end = raw.lastIndexOf("]");
               if (start === -1 || end === -1 || end < start) process.exit(1);
               const list = JSON.parse(raw.slice(start, end + 1));
               const found = list.find(d => d.name === process.env.D1_DB_NAME);
               if (!found || !found.uuid) process.exit(1);
               process.stdout.write(found.uuid);
-            ")
+            ')
           fi
           if [ -z "$DB_ID" ]; then
-            echo "Error: Could not resolve D1 database ID for $D1_DB_NAME"
+            echo "Gagal mendapatkan database_id untuk $D1_DB_NAME"
             exit 1
           fi
+          echo "Menggunakan D1 $D1_DB_NAME ($DB_ID)"
           echo "db_id=$DB_ID" >> "$GITHUB_OUTPUT"
 
       - name: Generate wrangler.toml
@@ -68,22 +70,31 @@ jobs:
         run: node scripts/generate-wrangler.mjs
 
       - name: Apply D1 schema
-        run: npx wrangler d1 execute "$D1_DB_NAME" --remote --file=schema.sql
+        run: npx --yes wrangler d1 execute "$D1_DB_NAME" --remote --file=schema.sql
 
       - name: Deploy Worker
-        run: npx wrangler deploy
+        run: npx --yes wrangler deploy
 
       - name: Prepare Webhook Secret
         id: wh
         env:
           WEBHOOK_SECRET_INPUT: ${{ secrets.WEBHOOK_SECRET }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
         run: |
-          if [ -n "$WEBHOOK_SECRET_INPUT" ]; then
-            WH_SECRET="$WEBHOOK_SECRET_INPUT"
-          else
-            WH_SECRET=$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")
+          set -e
+          WH_SECRET=$(node -e '
+            const crypto = require("crypto");
+            const input = (process.env.WEBHOOK_SECRET_INPUT || "").trim();
+            if (input) {
+              process.stdout.write(input);
+            } else if (process.env.BOT_TOKEN) {
+              const hash = crypto.createHash("sha256").update("xenonxcf-tg-wh:" + process.env.BOT_TOKEN.trim()).digest("hex").slice(0, 48);
+              process.stdout.write(hash);
+            }
+          ')
+          if [ -n "$WH_SECRET" ]; then
+            echo "::add-mask::$WH_SECRET"
           fi
-          echo "::add-mask::$WH_SECRET"
           echo "secret=$WH_SECRET" >> "$GITHUB_OUTPUT"
 
       - name: Sync Worker Secrets
@@ -97,40 +108,47 @@ jobs:
           BRAND_NAME: ${{ secrets.BRAND_NAME }}
           WEBHOOK_SECRET: ${{ steps.wh.outputs.secret }}
         run: |
-          node -e "
-            const fs = require('fs');
-            const candidates = {
-              BOT_TOKEN: process.env.BOT_TOKEN,
-              ADMIN_IDS: process.env.ADMIN_IDS,
-              LOG_GROUP_ID: process.env.LOG_GROUP_ID,
-              DOMAINS: process.env.DOMAINS,
-              WILDCARDS: process.env.WILDCARDS,
-              PROXY_URL: process.env.PROXY_URL,
-              BRAND_NAME: process.env.BRAND_NAME,
-              WEBHOOK_SECRET: process.env.WEBHOOK_SECRET
-            };
-            const payload = {};
-            for (const [k, v] of Object.entries(candidates)) {
-              if (v && String(v).trim() !== '') payload[k] = String(v).trim();
-            }
-            fs.writeFileSync('secrets.json', JSON.stringify(payload));
-          "
-          npx wrangler secret bulk secrets.json
-          rm -f secrets.json
+          set -e
+          put_secret() {
+            local worker_key="$1"
+            local val="$2"
+            if [ -n "$val" ]; then
+              printf '%s' "$val" | npx --yes wrangler secret put "$worker_key"
+            else
+              echo "Melewati $worker_key (kosong di GitHub Secrets)."
+            fi
+          }
+          put_secret "BOT_TOKEN" "$BOT_TOKEN"
+          put_secret "ADMIN_IDS" "$ADMIN_IDS"
+          put_secret "LOG_GROUP_ID" "$LOG_GROUP_ID"
+          put_secret "DOMAINS" "$DOMAINS"
+          put_secret "WILDCARDS" "$WILDCARDS"
+          put_secret "PROXY_URL" "$PROXY_URL"
+          put_secret "BRAND_NAME" "$BRAND_NAME"
+          put_secret "WEBHOOK_SECRET" "$WEBHOOK_SECRET"
 
       - name: Register Telegram Webhook
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           WEBHOOK_SECRET: ${{ steps.wh.outputs.secret }}
         run: |
+          set -e
           if [ -z "$CUSTOM_DOMAINS" ] || [ -z "$BOT_TOKEN" ]; then
-            echo "Skip setWebhook: CUSTOM_DOMAINS atau BOT_TOKEN kosong."
-            exit 1
+            echo "CUSTOM_DOMAINS atau BOT_TOKEN kosong — lewati setWebhook."
+            exit 0
           fi
-          FIRST_DOMAIN=$(echo "$CUSTOM_DOMAINS" | cut -d',' -f1 | xargs | sed 's|https\?://||' | sed 's|/.*||')
-          WEBHOOK_URL="https://${FIRST_DOMAIN}/webhook"
-          echo "Registering Telegram webhook: $WEBHOOK_URL"
-          curl -fsSL -X POST "https://api.telegram.org/bot${BOT_TOKEN}/setWebhook" \
+          DOMAIN=$(echo "$CUSTOM_DOMAINS" | cut -d',' -f1 | xargs | sed -E 's#^https?://##; s#/+$##')
+          WEBHOOK_URL="https://${DOMAIN}/webhook"
+          PAYLOAD=$(WEBHOOK_URL="$WEBHOOK_URL" SECRET="$WEBHOOK_SECRET" node -e '
+            const p = {
+              url: process.env.WEBHOOK_URL,
+              allowed_updates: ["message", "edited_message", "callback_query"]
+            };
+            if (process.env.SECRET) p.secret_token = process.env.SECRET;
+            process.stdout.write(JSON.stringify(p));
+          ')
+          RESP=$(curl -fsS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/setWebhook" \
             -H "Content-Type: application/json" \
-            -d "{\"url\":\"${WEBHOOK_URL}\",\"secret_token\":\"${WEBHOOK_SECRET}\"}"
-          echo ""
+            -d "$PAYLOAD")
+          echo "$RESP" | grep -q '"ok":true' || { echo "setWebhook gagal: $RESP"; exit 1; }
+          echo "Webhook Telegram terdaftar ke ${WEBHOOK_URL}."

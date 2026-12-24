@@ -20,23 +20,25 @@ const lines = [
     `name = ${JSON.stringify(workerName)}`,
     `main = "src/index.js"`,
     `compatibility_date = ${JSON.stringify(compatibilityDate)}`,
-    `workers_dev = ${domains.length === 0 ? 'true' : 'false'}`,
-    '',
-    '[[d1_databases]]',
-    'binding = "DB"',
-    `database_name = ${JSON.stringify(dbName)}`,
-    `database_id = ${JSON.stringify(dbId)}`,
+    `workers_dev = ${domains.length === 0 ? 'true' : 'false'}`
 ];
 
 if (domains.length > 0) {
     lines.push('');
-    for (const domain of domains) {
-        lines.push('[[routes]]');
-        lines.push(`pattern = ${JSON.stringify(domain)}`);
-        lines.push('custom_domain = true');
-        lines.push('');
-    }
+    lines.push('routes = [');
+    lines.push(
+        domains
+            .map((domain) => `  { pattern = ${JSON.stringify(domain)}, custom_domain = true }`)
+            .join(',\n')
+    );
+    lines.push(']');
 }
+
+lines.push('');
+lines.push('[[d1_databases]]');
+lines.push('binding = "DB"');
+lines.push(`database_name = ${JSON.stringify(dbName)}`);
+lines.push(`database_id = ${JSON.stringify(dbId)}`);
 
 fs.writeFileSync('wrangler.toml', lines.join('\n').trimEnd() + '\n', 'utf8');
 console.log(`Generated wrangler.toml for worker "${workerName}" with D1 "${dbName}" and ${domains.length} custom domain(s).`);

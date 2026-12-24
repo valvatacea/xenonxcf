@@ -29,13 +29,8 @@ export default {
                 }
             }
 
-            // 3. Stealth root
-            if (url.pathname === '/' || url.pathname === '') {
-                return new Response('Not Found', { status: 404 });
-            }
-
-            // 4. Non-WS pass-through
-            return fetch(request);
+            // 3. Stealth response (hindari self-fetch 522 untuk GET /webhook atau path lain)
+            return new Response('Not Found', { status: 404 });
         } catch (err) {
             return new Response(`Error: ${err.toString()}`, { status: 500 });
         }
