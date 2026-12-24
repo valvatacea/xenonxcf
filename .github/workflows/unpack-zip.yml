@@ -21,9 +21,9 @@ jobs:
       - name: Ekstrak ZIP dan ganti isi repo
         run: |
           set -e
-          ZIP=$(ls -1 | grep -E '^xenonxcf-serverless-d1(-v[0-9]+(\.[0-9]+)*)?\.zip$' | sort -V | tail -n 1 || true)
+          ZIP=$(ls -1 | grep -E '^xenonxcf-serverless(-d1)?-v[0-9]+(\.[0-9]+)*\.zip$' | sort -V | tail -n 1 || true)
           if [ -z "$ZIP" ]; then
-            echo "Tidak ada file xenonxcf-serverless-d1*.zip di root repo."
+            echo "Tidak ada file xenonxcf-serverless-v*.zip di root repo."
             if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then exit 1; fi
             exit 0
           fi
